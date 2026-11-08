@@ -180,8 +180,9 @@ SUPABASE_SERVICE_KEY=...
 
 A chave de serviço dá acesso total ao banco. Nunca a coloque no app nem no git.
 
-Os scripts que gravam em massa (`apply_popular_names.py`, `apply_denticao.py`) rodam em
-**simulação** por padrão e só gravam com `--gravar`. Confira a simulação antes.
+Os scripts que gravam em massa (`apply_popular_names.py`, `apply_denticao.py`,
+`apply_opistoglifas.py`) rodam em **simulação** por padrão e só gravam com `--gravar`.
+Confira a simulação antes.
 
 ---
 
