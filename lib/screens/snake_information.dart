@@ -1,5 +1,6 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
+import 'package:gal/gal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -10,6 +11,7 @@ import '../theme/app_theme.dart';
 import '../theme/animated_entrance.dart';
 import '../theme/image_viewer.dart';
 import '../theme/info_hint.dart';
+import '../theme/save_destination_dialog.dart';
 import '../utils/dentition_helper.dart';
 import '../utils/snake_risk.dart';
 import 'history.dart';
@@ -41,6 +43,15 @@ class SnakeInformationScreen
   /// Vem vazio nas telas abertas pelo histórico, onde não há predição.
   final List<Map<String, dynamic>> ranking;
 
+  /// Aberta pelo cartão de uma alternativa. Também pode ser salva: quem
+  /// reconhece o animal na segunda opção precisa guardar essa espécie no
+  /// histórico, e não a primeira colocada.
+  final bool isAlternative;
+
+  /// A foto do usuário como está no aparelho. "Salvar foto na galeria" grava
+  /// este arquivo, sem baixar de novo a cópia que foi enviada ao bucket.
+  final String? localImagePath;
+
   const SnakeInformationScreen({
     super.key,
     required this.snake,
@@ -50,6 +61,8 @@ class SnakeInformationScreen
     this.latitude,
     this.longitude,
     this.ranking = const [],
+    this.isAlternative = false,
+    this.localImagePath,
   });
 
   @override
@@ -62,8 +75,13 @@ class _SnakeInformationScreenState
 
   bool showConfidence = true;
   bool isSaving = false;
+  bool isSavingToGallery = false;
   bool disclaimerExpanded = false;
   bool get isNewIdentification => widget.heroTag != null;
+
+  /// Salvar e descartar valem para a identificação e para as alternativas
+  /// dela. O histórico e o catálogo abrem a ficha só para consulta.
+  bool get canSave => isNewIdentification || widget.isAlternative;
   static const int _fullDisclaimerViews = 3;
 
   /// Fichas das alternativas do ranking, por nome científico. Ficam null
@@ -88,10 +106,24 @@ class _SnakeInformationScreenState
   //
   // São no máximo duas consultas, em paralelo, e uma falha de rede em uma
   // delas não impede a outra nem a tela.
+  /// O ranking sem a espécie desta tela. Na identificação é tirar a primeira
+  /// posição; numa alternativa aberta pelo cartão, é tirar ela mesma, e a
+  /// primeira colocada volta para a lista. Se a espécie não estiver no
+  /// ranking, cai na regra antiga e tira a primeira.
+  List<Map<String, dynamic>> get alternativas {
+    final atual = widget.ranking.indexWhere(
+      (alt) => alt["specie"] == widget.snake.specie,
+    );
+    final tirar = atual >= 0 ? atual : 0;
+    return [
+      for (int i = 0; i < widget.ranking.length; i++)
+        if (i != tirar) widget.ranking[i],
+    ];
+  }
+
   Future<void> carregarFichasAlternativas() async {
 
-    final especies = widget.ranking
-        .skip(1)
+    final especies = alternativas
         .map((alt) => (alt["specie"] ?? "").toString())
         .where((specie) => specie.isNotEmpty)
         .toList();
@@ -213,7 +245,30 @@ class _SnakeInformationScreenState
     });
   }
 
-  Future<void> saveToHistory() async {
+  // 💾 HISTÓRICO, MAPA OU OS DOIS
+  // O histórico e o mapa leem a mesma tabela: o histórico, as linhas do
+  // usuário; o mapa, toda linha com localização, de todos os usuários. Por
+  // isso a escolha vira dois detalhes da mesma linha, e não duas gravações.
+  Future<void> chooseWhereToSave() async {
+
+    final escolha = await showSaveDestinationDialog(
+      context,
+      hasLocation: widget.latitude != null && widget.longitude != null,
+      speciesPhotoUrl: Supabase.instance.client.storage
+          .from('snake-species')
+          .getPublicUrl(widget.snake.imageName),
+      risk: riskFromDentition(widget.snake.dentition_type.toString()),
+    );
+
+    if (escolha == null || !mounted) return;
+
+    await saveIdentification(noHistorico: escolha.$1, noMapa: escolha.$2);
+  }
+
+  Future<void> saveIdentification({
+    required bool noHistorico,
+    required bool noMapa,
+  }) async {
 
     setState(() {
       isSaving = true;
@@ -229,16 +284,28 @@ class _SnakeInformationScreenState
         'snakes_id': widget.snake.id,
         'image_url': widget.imageUrl,
         'data_photo': DateTime.now().toIso8601String(),
-        'latitude': widget.latitude,
-        'longitude': widget.longitude,
+
+        // Fora do mapa, a localização nem é gravada: a tabela é lida por
+        // todos, e quem não quis mostrar onde viu a serpente não deixa o
+        // local guardado nela.
+        'latitude': noMapa ? widget.latitude : null,
+        'longitude': noMapa ? widget.longitude : null,
+
+        // Só no mapa: a linha existe para o pino, mas o histórico a
+        // esconde. A coluna só vai no insert nesse caso, então as outras
+        // duas opções não dependem dela.
+        if (!noHistorico) 'show_in_history': false,
       });
 
       if (!mounted) return;
 
+      // Abre onde o registro aparece: o histórico, ou o mapa da tela
+      // inicial quando ele foi só para o mapa.
       Navigator.pushAndRemoveUntil(
         context,
         AppPageRoute(
-          builder: (_) => const HistoryPage(),
+          builder: (_) =>
+              noHistorico ? const HistoryPage() : const HomePage(),
           transition: AppTransition.fade,
         ),
             (route) => false,
@@ -259,6 +326,49 @@ class _SnakeInformationScreenState
         SnackBar(content: Text("save_history_error".tr())),
       );
     }
+  }
+
+  // 🖼️ SALVAR NA GALERIA
+  // Grava a foto do usuário num álbum "OphidIA": Fotos no iPhone, galeria
+  // no Android. Não sai da tela, para a pessoa ainda poder salvar no
+  // histórico ou no mapa depois.
+  Future<void> saveToGallery() async {
+
+    final caminho = widget.localImagePath;
+    if (caminho == null) return;
+
+    setState(() {
+      isSavingToGallery = true;
+    });
+
+    String mensagem;
+    try {
+      // Só o Android 9 e anteriores e o iPhone pedem permissão; nos demais
+      // o acesso já vem liberado e o pedido não aparece.
+      if (!await Gal.hasAccess(toAlbum: true)) {
+        await Gal.requestAccess(toAlbum: true);
+      }
+      await Gal.putImage(caminho, album: 'OphidIA');
+      mensagem = "gallery_saved".tr();
+    } on GalException catch (e) {
+      debugPrint('Erro ao salvar na galeria: ${e.type}');
+      mensagem = e.type == GalExceptionType.accessDenied
+          ? "gallery_permission_denied".tr()
+          : "gallery_save_error".tr();
+    } catch (e) {
+      debugPrint('Erro ao salvar na galeria: $e');
+      mensagem = "gallery_save_error".tr();
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      isSavingToGallery = false;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(mensagem)),
+    );
   }
 
   void discardAndGoHome() {
@@ -432,12 +542,24 @@ class _SnakeInformationScreenState
             ],
 
             const SizedBox(height: AppSpacing.lg),
+
+            // A tela tem dois blocos. Em cima, o resultado da IA: espécie,
+            // risco, confiança e as alternativas, que no fim da tela quase
+            // ninguém via. Embaixo, a ficha da espécie, com o aviso de risco
+            // baixo colado nela, porque ele fala da dentição. O aviso de
+            // risco alto continua no topo: manda procurar atendimento médico
+            // e não pode ficar fora da primeira tela.
+            FadeSlideIn(
+              delay: const Duration(milliseconds: 160),
+              child: buildAlternatives(),
+            ),
+
             if (isLowRisk) ...[
-              const SizedBox(height: AppSpacing.md),
               FadeSlideIn(
-                delay: const Duration(milliseconds: 220),
+                delay: const Duration(milliseconds: 190),
                 child: buildLowRiskDisclaimer(),
               ),
+              const SizedBox(height: AppSpacing.md),
             ],
 
             FadeSlideIn(
@@ -494,15 +616,7 @@ class _SnakeInformationScreenState
               ),
             ),
 
-            // Vem depois da ficha completa: a espécie identificada é a
-            // resposta, e as alternativas são a ressalva — inverter a ordem
-            // faria o usuário duvidar antes mesmo de ler o resultado.
-            FadeSlideIn(
-              delay: const Duration(milliseconds: 240),
-              child: buildAlternatives(),
-            ),
-
-            if (isNewIdentification) ...[
+            if (canSave) ...[
 
               const SizedBox(height: AppSpacing.lg),
 
@@ -513,9 +627,9 @@ class _SnakeInformationScreenState
 
                     SizedBox(
                       width: double.infinity,
-                      child: ElevatedButton(
-                        onPressed: isSaving ? null : saveToHistory,
-                        child: isSaving
+                      child: ElevatedButton.icon(
+                        onPressed: isSaving ? null : chooseWhereToSave,
+                        icon: isSaving
                             ? const SizedBox(
                           height: 20,
                           width: 20,
@@ -524,9 +638,39 @@ class _SnakeInformationScreenState
                             color: Colors.white,
                           ),
                         )
-                            : Text("save_to_history".tr()),
+                            : const Icon(Icons.bookmark_add_outlined),
+                        label: Text("save_history_or_map".tr()),
                       ),
                     ),
+
+                    if (widget.localImagePath != null) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.onBackground,
+                            side: const BorderSide(
+                              color: AppColors.onBackgroundMuted,
+                            ),
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                          ),
+                          onPressed:
+                              isSavingToGallery ? null : saveToGallery,
+                          icon: isSavingToGallery
+                              ? const SizedBox(
+                            height: 20,
+                            width: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                              : const Icon(Icons.photo_library_outlined),
+                          label: Text("save_to_gallery".tr()),
+                        ),
+                      ),
+                    ],
 
                     const SizedBox(height: AppSpacing.sm),
 
@@ -648,7 +792,7 @@ class _SnakeInformationScreenState
   }
 
   // 🥈 OUTRAS POSSIBILIDADES
-  // Mostra as posições 2 e 3 do ranking. São tocáveis quando a espécie já
+  // Mostra as outras duas espécies do ranking. São tocáveis quando a espécie já
   // existe na tabela `snakes`: quem reconhece o animal na segunda opção
   // consegue abrir a ficha dela, em vez de ficar preso na primeira.
   // Some inteiro no histórico (ranking vazio) e quando o usuário desliga a
@@ -656,43 +800,59 @@ class _SnakeInformationScreenState
   // esconder a porcentagem principal e manter as alternativas.
   Widget buildAlternatives() {
 
-    final alternativas = widget.ranking.skip(1).toList();
+    final alternativas = this.alternativas;
 
     if (alternativas.isEmpty || !showConfidence) {
       return const SizedBox.shrink();
     }
 
     return Padding(
-      padding: const EdgeInsets.only(top: AppSpacing.md),
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            fieldLabel("other_possibilities".tr()),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              "other_possibilities_hint".tr(),
-              style: const TextStyle(
-                fontSize: 13,
-                height: 1.4,
-                color: Colors.black54,
-              ),
+      padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Fica sobre o fundo verde, fora de um cartão: os cartões das
+          // alternativas já são brancos, e um cartão dentro de outro
+          // gastaria altura justamente no trecho que precisa ser curto.
+          Text(
+            "other_possibilities".tr().toUpperCase(),
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: AppColors.onBackground,
             ),
-            const SizedBox(height: AppSpacing.md),
-            for (final alt in alternativas) alternativeTile(alt),
-          ],
-        ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            "other_possibilities_hint".tr(),
+            style: const TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              color: AppColors.onBackgroundMuted,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+
+          // Lado a lado e com a mesma altura, para a comparação ser feita
+          // pelas fotos, como se faz com o animal à frente.
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (int i = 0; i < alternativas.length; i++) ...[
+                  if (i > 0) const SizedBox(width: AppSpacing.md),
+                  Expanded(child: alternativeCard(alternativas[i])),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 
-  Widget alternativeTile(Map<String, dynamic> alt) {
+  Widget alternativeCard(Map<String, dynamic> alt) {
 
     final specie = (alt["specie"] ?? "").toString();
     final conf = (alt["confidence"] as num?)?.toDouble() ?? 0;
@@ -707,95 +867,142 @@ class _SnakeInformationScreenState
     final bool carregou = fichasAlternativas.containsKey(specie);
     final temFicha = carregou ? ficha != null : alt["snake_id"] != null;
 
-    return Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: temFicha ? () => openAlternative(specie) : null,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(
-              vertical: AppSpacing.sm,
-              horizontal: AppSpacing.sm,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Mesmo formato da ficha e do histórico: o nome
-                      // popular em destaque quando existe, o científico em
-                      // itálico logo abaixo.
-                      Text(
-                        popular ?? specie,
-                        style: TextStyle(
-                          fontSize: 15,
-                          fontWeight:
-                              popular != null ? FontWeight.w600 : null,
-                          fontStyle:
-                              popular == null ? FontStyle.italic : null,
-                        ),
-                      ),
-                      if (popular != null)
-                        Text(
-                          specie,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontStyle: FontStyle.italic,
-                            color: Colors.black54,
-                          ),
-                        ),
-                      const SizedBox(height: 6),
+    // A foto vem da ficha que já é carregada na abertura da tela: nenhuma
+    // consulta a mais ao banco, só o download da imagem.
+    final foto = (ficha == null || ficha.imageName.isEmpty)
+        ? null
+        : Supabase.instance.client.storage
+            .from('snake-species')
+            .getPublicUrl(ficha.imageName);
 
-                      // Barra proporcional à confiança: dá a noção de
-                      // distância entre as opções num relance, que só o
-                      // número não passa.
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(4),
-                        child: LinearProgressIndicator(
-                          value: (conf / 100).clamp(0.0, 1.0),
-                          minHeight: 4,
-                          backgroundColor: const Color(0xFFE8EDE9),
-                          valueColor: const AlwaysStoppedAnimation(
-                            AppColors.accent,
-                          ),
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: temFicha ? () => openAlternative(specie) : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            AspectRatio(
+              aspectRatio: 4 / 3,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  foto == null
+                      ? buildAlternativeFallback()
+                      : Image.network(
+                          foto,
+                          fit: BoxFit.cover,
+                          // Decodificada pequena, como no catálogo: o
+                          // arquivo pode ter vários MB e o cartão tem uns
+                          // 150 px de largura.
+                          cacheWidth: 400,
+                          frameBuilder: (_, child, frame, sincrona) {
+                            if (sincrona || frame != null) return child;
+                            return buildAlternativeFallback();
+                          },
+                          errorBuilder: (_, _, _) =>
+                              buildAlternativeFallback(),
+                        ),
+
+                  // A porcentagem fica sobre a foto, para o texto embaixo
+                  // ter a largura toda para o nome.
+                  Positioned(
+                    top: AppSpacing.xs + 2,
+                    right: AppSpacing.xs + 2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        "${conf.toStringAsFixed(1)}%",
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: [FontFeature.tabularFigures()],
                         ),
                       ),
-                      if (!temFicha) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          "species_not_registered".tr(),
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            color: Colors.black45,
-                          ),
-                        ),
-                      ],
-                    ],
+                    ),
                   ),
-                ),
-                const SizedBox(width: AppSpacing.md),
-                Text(
-                  "${conf.toStringAsFixed(1)}%",
-                  style: const TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    fontFeatures: [FontFeature.tabularFigures()],
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: temFicha ? Colors.black38 : Colors.transparent,
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+            Padding(
+              padding: const EdgeInsets.all(AppSpacing.sm + 2),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // Mesmo formato da ficha e do histórico: o nome popular em
+                  // destaque quando existe, o científico em itálico abaixo.
+                  Text(
+                    popular ?? specie,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.25,
+                      fontWeight: popular != null ? FontWeight.w600 : null,
+                      fontStyle: popular == null ? FontStyle.italic : null,
+                    ),
+                  ),
+                  if (popular != null)
+                    Text(
+                      specie,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontStyle: FontStyle.italic,
+                        color: Colors.black54,
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+
+                  // Barra proporcional à confiança: dá a noção de distância
+                  // entre as opções num relance, que só o número não passa.
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: (conf / 100).clamp(0.0, 1.0),
+                      minHeight: 4,
+                      backgroundColor: const Color(0xFFE8EDE9),
+                      valueColor: const AlwaysStoppedAnimation(
+                        AppColors.accent,
+                      ),
+                    ),
+                  ),
+                  if (!temFicha) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      "species_not_registered".tr(),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Colors.black45,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
       ),
+    );
+  }
+
+  // Espécie sem foto, foto que falhou ou ainda carregando: um espaço neutro do
+  // mesmo tamanho, para o cartão não mudar de altura quando a foto chega.
+  Widget buildAlternativeFallback() {
+    return Container(
+      color: const Color(0xFFE8EDE9),
+      child: const Icon(Icons.pets, color: Colors.black26, size: 28),
     );
   }
 
@@ -832,6 +1039,8 @@ class _SnakeInformationScreenState
           latitude: widget.latitude,
           longitude: widget.longitude,
           ranking: widget.ranking,
+          isAlternative: true,
+          localImagePath: widget.localImagePath,
         ),
         transition: AppTransition.slide,
       ),

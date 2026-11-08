@@ -26,6 +26,7 @@ dependencies:
   image: ^4.3.0
   path_provider: ^2.1.4
   url_launcher: ^6.3.0
+  gal: ^2.3.3
 
 dev_dependencies:
   flutter_test:
@@ -41,6 +42,8 @@ flutter:
   assets:
     - assets/UI-UX/logo.png
     - assets/dentition/
+    # Miniaturas de quatro espécies para o mapa de exemplo do "Onde salvar".
+    - assets/sightings/
     - assets/translations/
     # Lista das especies que o modelo reconhece. E o MESMO arquivo que
     # o servidor de inferencia carrega, declarado como asset em vez de

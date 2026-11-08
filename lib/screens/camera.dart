@@ -1045,6 +1045,7 @@ class _CameraPageState
               snake: snake!,
               confidence: (confidence as num).toDouble(),
               imageUrl: uploadResult.filePath,
+              localImagePath: imagePath,
               heroTag: snakePhotoHeroTag,
               latitude: position?.latitude,
               longitude: position?.longitude,

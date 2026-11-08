@@ -113,7 +113,12 @@ class _HistoryPageState
 
       setState(() {
 
-        historic = response;
+        // Registros salvos só no mapa ficam de fora. O filtro é feito aqui, e
+        // não na consulta, para a tela funcionar também num banco que ainda
+        // não tem a coluna `show_in_history`.
+        historic = response
+            .where((item) => item['show_in_history'] != false)
+            .toList();
 
         loading = false;
       });

@@ -72,6 +72,8 @@
     <string>Este app precisa de acesso à câmera para tirar fotos.</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>Este app precisa de acesso às fotos para anexar imagens.</string>
+    <key>NSPhotoLibraryAddUsageDescription</key>
+    <string>Este app salva no Fotos as imagens das serpentes que você identificou.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Este app pode usar o microfone ao acessar a câmera.</string>
 </dict>

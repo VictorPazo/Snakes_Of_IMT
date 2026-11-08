@@ -10,13 +10,22 @@
     <!-- 🖼️ GALERIA -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"/>
 
+    <!-- 💾 SALVAR NA GALERIA: só o Android 9 e anteriores pedem esta permissão.
+         Do 10 em diante o pacote `gal` grava pelo MediaStore, sem permissão. -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29"/>
+
     <!-- 📍 LOCALIZAÇÃO -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
 
+    <!-- requestLegacyExternalStorage: o Android 10 precisa dele para o `gal`
+         salvar na galeria; nas versões seguintes é ignorado. -->
     <application
         android:label="snakes_of_imt"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:requestLegacyExternalStorage="true">
 
         <!-- 🔥 GOOGLE MAPS API -->
         <meta-data
