@@ -3,8 +3,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:easy_localization/easy_localization.dart';
 import '../theme/app_theme.dart';
-import '../theme/app_page_route.dart';
-import 'login.dart';
 
 class ConfigurationPage extends StatefulWidget {
   const ConfigurationPage({super.key});
@@ -237,23 +235,12 @@ class _ConfigurationPageState
     await logout();
   }
 
+  // A volta para o login acontece em main.dart, que ouve o `signedOut` do
+  // Supabase. Navegar daqui também abriria a tela de login duas vezes.
   Future<void> logout() async {
 
     await Supabase.instance.client.auth
         .signOut();
-
-    if (!mounted) return;
-
-    Navigator.pushAndRemoveUntil(
-      context,
-
-      AppPageRoute(
-        builder: (_) => LoginPage(),
-        transition: AppTransition.fade,
-      ),
-
-          (route) => false,
-    );
   }
 
   @override
