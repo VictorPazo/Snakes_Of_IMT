@@ -2,6 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:easy_localization/easy_localization.dart';
+import '../services/guest_mode.dart';
+import '../services/nearby_alert_service.dart';
+import 'history.dart';
+import 'login.dart';
 import '../theme/app_theme.dart';
 
 class ConfigurationPage extends StatefulWidget {
@@ -18,7 +22,9 @@ class _ConfigurationPageState
   final user =
       Supabase.instance.client.auth.currentUser;
 
-  bool notificationsEnabled = true;
+  // Fica no banco, não no aparelho: quem decide se o push sai é o servidor.
+  bool nearbyAlertsEnabled = true;
+  bool savingNearbyAlerts = false;
   bool showConfidence = true;
   bool autoFlash = false;
 
@@ -26,6 +32,66 @@ class _ConfigurationPageState
   void initState() {
     super.initState();
     loadSettings();
+
+    // Alertas são da conta: o visitante nem vê a opção.
+    if (!GuestMode.isActive) loadNearbyAlerts();
+  }
+
+  Future<void> loadNearbyAlerts() async {
+
+    try {
+      final enabled = await NearbyAlertService.instance.isEnabled();
+
+      if (!mounted) return;
+
+      setState(() {
+        nearbyAlertsEnabled = enabled;
+      });
+    } catch (e) {
+      debugPrint('loadNearbyAlerts: $e');
+    }
+  }
+
+  Future<void> toggleNearbyAlerts(bool value) async {
+
+    setState(() {
+      nearbyAlertsEnabled = value;
+      savingNearbyAlerts = true;
+    });
+
+    String mensagem;
+
+    try {
+      final notificacoesLiberadas =
+          await NearbyAlertService.instance.setEnabled(value);
+
+      mensagem = notificacoesLiberadas
+          ? "preferences_saved".tr()
+          : "nearby_alerts_permission_denied".tr();
+    } catch (e) {
+      debugPrint('toggleNearbyAlerts: $e');
+
+      mensagem = "nearby_alerts_save_error".tr();
+
+      if (mounted) {
+        setState(() {
+          nearbyAlertsEnabled = !value;
+        });
+      }
+    }
+
+    if (!mounted) return;
+
+    setState(() {
+      savingNearbyAlerts = false;
+    });
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(mensagem),
+        duration: const Duration(seconds: 3),
+      ),
+    );
   }
 
   Future<void> loadSettings() async {
@@ -34,12 +100,6 @@ class _ConfigurationPageState
     await SharedPreferences.getInstance();
 
     setState(() {
-
-      notificationsEnabled =
-          prefs.getBool(
-            'notificationsEnabled',
-          ) ??
-              true;
 
       showConfidence =
           prefs.getBool(
@@ -88,6 +148,14 @@ class _ConfigurationPageState
       'naoMostrarTutorial',
       false,
     );
+
+    // O cartão de dicas do histórico volta junto com o tutorial da câmera.
+    await prefs.setBool(
+      HistoryPage.tutorialDismissedKey,
+      false,
+    );
+
+    if (!mounted) return;
 
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -152,6 +220,8 @@ class _ConfigurationPageState
     if (selected == null || selected == context.locale) return;
 
     await context.setLocale(selected);
+
+    await NearbyAlertService.instance.updateLanguage(selected.languageCode);
 
     if (!mounted) return;
 
@@ -239,6 +309,10 @@ class _ConfigurationPageState
   // Supabase. Navegar daqui também abriria a tela de login duas vezes.
   Future<void> logout() async {
 
+    // Antes do signOut, enquanto ainda há sessão: este aparelho para de
+    // receber os alertas da conta que está saindo.
+    await NearbyAlertService.instance.unregisterDevice();
+
     await Supabase.instance.client.auth
         .signOut();
   }
@@ -282,6 +356,21 @@ class _ConfigurationPageState
 
                 children: [
 
+                  if (GuestMode.isActive)
+                    ListTile(
+
+                      leading:
+                      const Icon(Icons.person_outline),
+
+                      title: Text(
+                        "guest_account_title".tr(),
+                      ),
+
+                      subtitle: Text(
+                        "guest_account_subtitle".tr(),
+                      ),
+                    )
+                  else
                   ListTile(
 
                     leading:
@@ -314,31 +403,29 @@ class _ConfigurationPageState
 
                 children: [
 
+                  if (!GuestMode.isActive) ...[
                   SwitchListTile(
 
                     value:
-                    notificationsEnabled,
+                    nearbyAlertsEnabled,
 
                     title: Text(
-                      "enable_notifications"
+                      "nearby_alerts_toggle"
                           .tr(),
                     ),
 
-                    onChanged: (value) {
+                    subtitle: Text(
+                      "nearby_alerts_toggle_subtitle"
+                          .tr(),
+                    ),
 
-                      setState(() {
-                        notificationsEnabled =
-                            value;
-                      });
-
-                      saveSetting(
-                        'notificationsEnabled',
-                        value,
-                      );
-                    },
+                    onChanged: savingNearbyAlerts
+                        ? null
+                        : toggleNearbyAlerts,
                   ),
 
                   const Divider(),
+                  ],
 
                   ListTile(
 
@@ -472,7 +559,7 @@ class _ConfigurationPageState
                     Icon(Icons.info_outline),
 
                     title:
-                    Text('Snakes of IMT'),
+                    Text('Ophidia'),
 
                     subtitle:
                     Text('Version 1.0.0'),
@@ -487,7 +574,24 @@ class _ConfigurationPageState
 
               width: double.infinity,
 
-              child: ElevatedButton.icon(
+              // Visitante não tem do que sair: no lugar de "Sair", o
+              // caminho para criar a conta ou entrar numa existente.
+              child: GuestMode.isActive
+                  ? Semantics(
+                button: true,
+                label: "guest_create_account_semantics".tr(),
+                onTap: () => leaveGuestModeToLogin(context),
+                excludeSemantics: true,
+                child: ElevatedButton.icon(
+                  onPressed: () => leaveGuestModeToLogin(context),
+                  icon: const Icon(Icons.person_add_alt_1_outlined),
+                  label: Text(
+                    "guest_create_account_or_login".tr(),
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              )
+                  : ElevatedButton.icon(
 
                 style:
                 ElevatedButton.styleFrom(

@@ -1,6 +1,7 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 
+import '../services/gallery_service.dart';
 import 'app_theme.dart';
 
 /// Abre uma imagem em tela cheia, com pinça para aproximar e arrastar.
@@ -13,12 +14,19 @@ import 'app_theme.dart';
 /// [heroTag], quando informado, faz a imagem crescer a partir de onde estava
 /// em vez de surgir do nada. Ele precisa ser o mesmo tag do `Hero` que envolve
 /// a miniatura na tela de origem.
+///
+/// [saveUrl] mostra o botão "Salvar na galeria", que baixa essa URL e grava
+/// com o nome [saveName] mais data e hora. Só quem abre a foto do próprio
+/// usuário passa este parâmetro: a imagem de referência da espécie e as
+/// dentições não são dele, e não devem parecer arquivos para guardar.
 void openImageViewer(
   BuildContext context, {
   required ImageProvider image,
   required String title,
   Object? heroTag,
   bool italicTitle = false,
+  String? saveUrl,
+  String? saveName,
 }) {
 
   Navigator.of(context).push(
@@ -67,6 +75,17 @@ void openImageViewer(
 
                 Center(child: foto),
 
+                if (saveUrl != null)
+                  Positioned(
+                    left: AppSpacing.lg,
+                    right: AppSpacing.lg,
+                    bottom: AppSpacing.lg,
+                    child: _SaveToGalleryButton(
+                      url: saveUrl,
+                      baseName: saveName ?? title,
+                    ),
+                  ),
+
                 Positioned(
                   top: AppSpacing.sm,
                   left: AppSpacing.sm,
@@ -100,6 +119,86 @@ void openImageViewer(
       },
     ),
   );
+}
+
+/// Botão do visualizador que grava a foto na galeria.
+///
+/// Tem estado próprio porque o visualizador é uma rota montada por função: o
+/// carregamento precisa viver no botão, não na tela que o abriu.
+class _SaveToGalleryButton extends StatefulWidget {
+
+  final String url;
+  final String baseName;
+
+  const _SaveToGalleryButton({required this.url, required this.baseName});
+
+  @override
+  State<_SaveToGalleryButton> createState() => _SaveToGalleryButtonState();
+}
+
+class _SaveToGalleryButtonState extends State<_SaveToGalleryButton> {
+
+  bool saving = false;
+
+  Future<void> save() async {
+    if (saving) return;
+
+    setState(() => saving = true);
+
+    final resultado = await GalleryService.saveFromUrl(
+      widget.url,
+      baseName: widget.baseName,
+    );
+
+    if (!mounted) return;
+
+    setState(() => saving = false);
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(resultado.messageKey.tr())),
+      );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      enabled: !saving,
+      label: saving
+          ? "gallery_saving".tr()
+          : "gallery_save_semantics".tr(),
+      onTap: saving ? null : save,
+      excludeSemantics: true,
+      child: SizedBox(
+        width: double.infinity,
+        child: FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: Colors.white,
+            foregroundColor: Colors.black87,
+            disabledBackgroundColor: Colors.white70,
+            disabledForegroundColor: Colors.black54,
+            padding: const EdgeInsets.all(AppSpacing.md),
+          ),
+          onPressed: saving ? null : save,
+          icon: saving
+              ? const SizedBox(
+                  height: 20,
+                  width: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.black54,
+                  ),
+                )
+              : const Icon(Icons.download_outlined),
+          label: Text(
+            saving ? "gallery_saving".tr() : "save_to_gallery".tr(),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// Selo de lupa no canto de uma imagem que abre ampliada.

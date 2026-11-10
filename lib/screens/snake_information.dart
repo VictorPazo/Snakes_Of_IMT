@@ -1,10 +1,11 @@
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
-import 'package:gal/gal.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/snake_model.dart';
+import '../services/gallery_service.dart';
+import '../services/guest_mode.dart';
 import '../services/snake_info.dart';
 import '../theme/app_page_route.dart';
 import '../theme/app_theme.dart';
@@ -13,6 +14,7 @@ import '../theme/image_viewer.dart';
 import '../theme/info_hint.dart';
 import '../theme/save_destination_dialog.dart';
 import '../utils/dentition_helper.dart';
+import '../utils/external_links.dart';
 import '../utils/snake_risk.dart';
 import 'history.dart';
 import 'home.dart';
@@ -236,6 +238,26 @@ class _SnakeInformationScreenState
     }
   }
 
+  // Abre a URL como está, no navegador: nenhum dado do usuário vai junto.
+  Future<void> openSoroJa() async {
+    bool ok;
+    try {
+      ok = await launchUrl(
+        Uri.parse(ExternalLinks.soroJa),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (e) {
+      debugPrint('openSoroJa: $e');
+      ok = false;
+    }
+
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text("soroja_open_error".tr())),
+      );
+    }
+  }
+
   Future<void> loadShowConfidenceSetting() async {
     final prefs = await SharedPreferences.getInstance();
     final value = prefs.getBool('showConfidence') ?? true;
@@ -341,24 +363,10 @@ class _SnakeInformationScreenState
       isSavingToGallery = true;
     });
 
-    String mensagem;
-    try {
-      // Só o Android 9 e anteriores e o iPhone pedem permissão; nos demais
-      // o acesso já vem liberado e o pedido não aparece.
-      if (!await Gal.hasAccess(toAlbum: true)) {
-        await Gal.requestAccess(toAlbum: true);
-      }
-      await Gal.putImage(caminho, album: 'OphidIA');
-      mensagem = "gallery_saved".tr();
-    } on GalException catch (e) {
-      debugPrint('Erro ao salvar na galeria: ${e.type}');
-      mensagem = e.type == GalExceptionType.accessDenied
-          ? "gallery_permission_denied".tr()
-          : "gallery_save_error".tr();
-    } catch (e) {
-      debugPrint('Erro ao salvar na galeria: $e');
-      mensagem = "gallery_save_error".tr();
-    }
+    // A permissão e os erros ficam no GalleryService, o mesmo que salva as
+    // fotos do histórico.
+    final resultado = await GalleryService.saveFile(caminho);
+    final mensagem = resultado.messageKey.tr();
 
     if (!mounted) return;
 
@@ -625,6 +633,10 @@ class _SnakeInformationScreenState
                 child: Column(
                   children: [
 
+                    // Visitante não salva no histórico nem no mapa. A
+                    // galeria continua: grava o arquivo local, no próprio
+                    // celular, e não envia nada a servidor nenhum.
+                    if (!GuestMode.isActive)
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton.icon(
@@ -681,7 +693,11 @@ class _SnakeInformationScreenState
                           foregroundColor: AppColors.onBackground,
                         ),
                         onPressed: isSaving ? null : discardAndGoHome,
-                        child: Text("do_not_save".tr()),
+                        child: Text(
+                          GuestMode.isActive
+                              ? "guest_back_home".tr()
+                              : "do_not_save".tr(),
+                        ),
                       ),
                     ),
                   ],
@@ -1187,6 +1203,54 @@ class _SnakeInformationScreenState
                         label: Text("call_samu".tr()),
                       ),
                     ),
+
+                    // 🏥 SOROJÁ: apoio ao SAMU, nunca no lugar dele. Por isso
+                    // vem depois e com botão contornado, menos chamativo que o
+                    // preenchido do 192. Só para peçonhentas: o card também
+                    // aparece com dentição desconhecida, e mandar procurar
+                    // soro para uma espécie sem veneno confundiria.
+                    if (widget.snake.poisonous) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        "soroja_tagline".tr(),
+                        style: TextStyle(
+                          color: base.shade900,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      SizedBox(
+                        width: double.infinity,
+                        child: Semantics(
+                          button: true,
+                          label: "soroja_semantics".tr(),
+                          onTap: openSoroJa,
+                          excludeSemantics: true,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: base.shade800,
+                              side: BorderSide(color: base.shade700),
+                            ),
+                            onPressed: openSoroJa,
+                            icon: const Icon(
+                              Icons.local_hospital_outlined,
+                              size: 20,
+                            ),
+                            label: Text("soroja_open".tr()),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        "soroja_disclaimer".tr(),
+                        style: TextStyle(
+                          color: base.shade800,
+                          fontSize: 11.5,
+                          height: 1.3,
+                        ),
+                      ),
+                    ],
                   ],
                 ],
               ),

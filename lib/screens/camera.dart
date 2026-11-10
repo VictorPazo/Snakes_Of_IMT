@@ -12,6 +12,7 @@ import 'package:image/image.dart' as img;
 import 'package:snakes_of_imt/screens/snake_information.dart';
 import '../models/snake_model.dart';
 import '../models/upload_result.dart';
+import '../services/guest_mode.dart';
 import '../services/api_exceptions.dart';
 import '../services/ia_service.dart';
 import '../services/snake_info.dart';
@@ -970,12 +971,20 @@ class _CameraPageState
       isConfirming = true;
     });
 
-    final uploadFuture = uploadService.uploadImage(File(imagePath));
+    // 🚨 VISITANTE: a foto vai só para a IA (multipart, direto do arquivo).
+    // Não sobe para o Storage nem lê o GPS, porque nada dela será salvo.
+    final bool visitante = GuestMode.isActive;
+
+    final Future<UploadResult?> uploadFuture = visitante
+        ? Future.value(null)
+        : uploadService.uploadImage(File(imagePath));
     final predictionFuture = iaService.predictSnake(File(imagePath));
 
     // FIX: timeLimit adicionado — sem isso, getCurrentPosition() pode
     // nunca completar, travando o app. GPS é opcional para armazenar no banco.
-    final positionFuture = Geolocator.getCurrentPosition(
+    final Future<Position?> positionFuture = visitante
+        ? Future.value(null)
+        : Geolocator.getCurrentPosition(
       desiredAccuracy: LocationAccuracy.high,
       timeLimit: const Duration(seconds: 10),
     ).then<Position?>((position) => position)
@@ -984,7 +993,7 @@ class _CameraPageState
       return null;
     });
 
-    final UploadResult uploadResult;
+    final UploadResult? uploadResult;
     try {
       uploadResult = await uploadFuture;
     } catch (e, stackTrace) {
@@ -1044,7 +1053,7 @@ class _CameraPageState
             SnakeInformationScreen(
               snake: snake!,
               confidence: (confidence as num).toDouble(),
-              imageUrl: uploadResult.filePath,
+              imageUrl: uploadResult?.filePath ?? '',
               localImagePath: imagePath,
               heroTag: snakePhotoHeroTag,
               latitude: position?.latitude,

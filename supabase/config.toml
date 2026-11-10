@@ -1,0 +1,8 @@
+# Só o necessário para `supabase functions deploy`. O projeto remoto é
+# escolhido com `--project-ref` (ou `supabase link`).
+project_id = "snakes_of_imt"
+
+# Quem chama é o Database Webhook, autenticado pelo header x-webhook-secret
+# (ver supabase/functions/notify-nearby/index.ts).
+[functions.notify-nearby]
+verify_jwt = false

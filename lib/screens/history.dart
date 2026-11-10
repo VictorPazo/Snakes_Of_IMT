@@ -4,16 +4,22 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/snake_model.dart';
+import '../services/guest_mode.dart';
 import '../theme/app_theme.dart';
+import '../theme/guest_account_prompt.dart';
 import '../theme/app_page_route.dart';
 import '../theme/image_viewer.dart';
 import '../theme/animated_entrance.dart';
 import '../theme/skeleton.dart';
 import 'snake_information.dart';
 import 'home.dart';
+import 'login.dart';
 
 class HistoryPage extends StatefulWidget {
   const HistoryPage({super.key});
+
+  /// Também usada pelo "Mostrar tutorial novamente" das Configurações.
+  static const String tutorialDismissedKey = 'historyTutorialDismissed';
 
   @override
   State<HistoryPage> createState() =>
@@ -30,54 +36,75 @@ class _HistoryPageState
 
   bool loading = true;
 
-  bool showSwipeHint = false;
+  bool showTutorial = false;
 
   @override
   void initState() {
     super.initState();
 
+    // Visitante não tem histórico: nada foi salvo e não há sessão para ler.
+    if (GuestMode.isActive) {
+      loading = false;
+      return;
+    }
+
     loadHistoric();
 
-    loadSwipeHintPreference();
+    loadTutorialPreference();
   }
 
-  // 👆 DICA DE ARRASTAR
-  // Mostra um banner discreto na primeira visita explicando que dá
-  // para arrastar um item para a esquerda para excluí-lo, já que o
-  // Dismissible não deixa isso óbvio até o usuário tentar.
-  Future<void> loadSwipeHintPreference() async {
+  // 🚨 VISITANTE
+  Widget buildGuestNotice() {
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: GuestAccountPrompt(
+          icon: Icons.history,
+          title: "guest_history_title".tr(),
+          body: "guest_history_body".tr(),
+          onCreateAccount: () => leaveGuestModeToLogin(context),
+        ),
+      ),
+    );
+  }
+
+  // 💡 TUTORIAL DA TELA
+  // Um cartão no topo da lista, só na primeira visita: para que serve a
+  // tela e os dois gestos que ela esconde (tocar na foto e arrastar para
+  // excluir). Substituiu a dica antiga, que só falava do arrastar. A chave é
+  // outra de propósito, para quem já tinha dispensado aquela ver esta uma vez.
+  // "Mostrar tutorial novamente", nas Configurações, volta a exibi-lo.
+  Future<void> loadTutorialPreference() async {
 
     final prefs =
     await SharedPreferences.getInstance();
 
     final bool dismissed =
         prefs.getBool(
-          'historySwipeHintDismissed',
+          HistoryPage.tutorialDismissedKey,
         ) ??
             false;
 
     if (!mounted) return;
 
     setState(() {
-      showSwipeHint = !dismissed;
+      showTutorial = !dismissed;
     });
   }
 
-  Future<void> dismissSwipeHint() async {
+  Future<void> dismissTutorial() async {
+
+    setState(() {
+      showTutorial = false;
+    });
 
     final prefs =
     await SharedPreferences.getInstance();
 
     await prefs.setBool(
-      'historySwipeHintDismissed',
+      HistoryPage.tutorialDismissedKey,
       true,
     );
-
-    if (!mounted) return;
-
-    setState(() {
-      showSwipeHint = false;
-    });
   }
 
   // 🔥 CARREGAR HISTÓRICO
@@ -200,8 +227,31 @@ class _HistoryPageState
           "${parsed.year}";
   }
 
-  // 👆 BANNER DA DICA
-  Widget buildSwipeHint() {
+  // 💡 CARTÃO DO TUTORIAL
+  Widget buildTutorial() {
+
+    Widget passo(IconData icone, String chave) {
+      return Padding(
+        padding: const EdgeInsets.only(top: AppSpacing.sm),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icone, color: AppColors.onBackground, size: 18),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                chave.tr(),
+                style: const TextStyle(
+                  color: AppColors.onBackground,
+                  fontSize: 13,
+                  height: 1.35,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
 
     return Container(
 
@@ -214,9 +264,11 @@ class _HistoryPageState
       ),
 
       padding:
-      const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm,
+      const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.xs,
+        AppSpacing.xs,
+        AppSpacing.md,
       ),
 
       decoration: BoxDecoration(
@@ -227,61 +279,64 @@ class _HistoryPageState
         BorderRadius.circular(14),
       ),
 
-      child: Row(
+      child: Column(
+
+        crossAxisAlignment: CrossAxisAlignment.start,
 
         children: [
 
-          const Icon(
+          Row(
 
-            Icons.swipe_left_alt,
+            children: [
 
-            color: AppColors.onBackground,
-
-            size: 22,
-          ),
-
-          const SizedBox(width: AppSpacing.sm),
-
-          Expanded(
-
-            child: Text(
-
-              "swipe_to_delete_hint".tr(),
-
-              style: const TextStyle(
-
+              const Icon(
+                Icons.lightbulb_outline,
                 color: AppColors.onBackground,
-
-                fontSize: 13,
-              ),
-            ),
-          ),
-
-          Semantics(
-
-            label: "dismiss_hint".tr(),
-
-            button: true,
-
-            child: IconButton(
-
-              icon: const Icon(
-
-                Icons.close,
-
-                color: AppColors.onBackground,
-
-                size: 18,
+                size: 20,
               ),
 
-              padding: EdgeInsets.zero,
+              const SizedBox(width: AppSpacing.sm),
 
-              constraints:
-              const BoxConstraints(),
+              Expanded(
+                child: Text(
+                  "history_tutorial_title".tr(),
+                  style: const TextStyle(
+                    color: AppColors.onBackground,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
 
-              onPressed: dismissSwipeHint,
-            ),
+              Semantics(
+
+                label: "dismiss_hint".tr(),
+
+                button: true,
+
+                excludeSemantics: true,
+
+                onTap: dismissTutorial,
+
+                child: IconButton(
+
+                  icon: const Icon(
+                    Icons.close,
+                    color: AppColors.onBackground,
+                    size: 18,
+                  ),
+
+                  visualDensity: VisualDensity.compact,
+
+                  onPressed: dismissTutorial,
+                ),
+              ),
+            ],
           ),
+
+          passo(Icons.touch_app_outlined, "history_tutorial_open"),
+          passo(Icons.zoom_in, "history_tutorial_photo"),
+          passo(Icons.swipe_left_alt, "swipe_to_delete_hint"),
         ],
       ),
     );
@@ -407,7 +462,11 @@ class _HistoryPageState
         ),
       ),
 
-      body: loading
+      body: GuestMode.isActive
+
+          ? buildGuestNotice()
+
+          : loading
 
           ? ListView.builder(
 
@@ -465,8 +524,8 @@ class _HistoryPageState
 
         children: [
 
-          if (showSwipeHint)
-            buildSwipeHint(),
+          if (showTutorial)
+            buildTutorial(),
 
           Expanded(
 
@@ -706,6 +765,10 @@ class _HistoryPageState
                         title: snake['specie']?.toString() ?? '',
                         italicTitle: true,
                         heroTag: 'history_photo_${item['id']}',
+                        // A foto é do próprio usuário: só ela ganha o botão
+                        // de salvar. A da espécie, na ficha, não.
+                        saveUrl: imageUrl,
+                        saveName: snake['specie']?.toString(),
                       ),
 
                       child: Stack(

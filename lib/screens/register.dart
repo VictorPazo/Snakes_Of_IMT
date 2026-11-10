@@ -1,9 +1,11 @@
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
 import '../theme/app_page_route.dart';
 import '../theme/app_theme.dart';
 import '../theme/password_strength.dart';
 import '../utils/password_rules.dart';
 import '../services/auth_service.dart';
+import '../services/guest_mode.dart';
 import '../services/ibge_service.dart';
 import 'login.dart';
 
@@ -45,6 +47,8 @@ class _CadastroPageState
   bool tentouCadastrar = false;
 
   bool isRegistering = false;
+
+  bool carregandoCidades = false;
 
   final List<String> estados = [
 
@@ -91,6 +95,47 @@ class _CadastroPageState
       tentouCadastrar &&
           cidadeSelecionada == null;
 
+  // 🏙️ CIDADES DO ESTADO
+  // Antes a falha do IBGE (sem internet, por exemplo) passava em silêncio: o
+  // campo continuava dizendo para escolher um estado, com o estado já
+  // escolhido. Agora mostra o carregamento e avisa quando não deu certo.
+  Future<void> carregarCidades(String uf) async {
+
+    setState(() {
+      carregandoCidades = true;
+    });
+
+    List<String> resultado = [];
+    bool falhou = false;
+
+    try {
+      resultado = await IbgeService().buscarCidades(uf);
+    } catch (e) {
+      debugPrint('carregarCidades: $e');
+      falhou = true;
+    }
+
+    // A pessoa pode ter trocado de estado enquanto a lista anterior chegava.
+    if (!mounted || estadoSelecionado != uf) return;
+
+    setState(() {
+      carregandoCidades = false;
+      cidades = resultado;
+    });
+
+    if (falhou) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("register_cities_error".tr()),
+          action: SnackBarAction(
+            label: "register_retry".tr(),
+            onPressed: () => carregarCidades(uf),
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
 
@@ -104,11 +149,11 @@ class _CadastroPageState
 
             const SizedBox(height: AppSpacing.lg),
 
-            const Text(
+            Text(
 
-              "Cadastro",
+              "register_title".tr(),
 
-              style: TextStyle(
+              style: const TextStyle(
 
                 color: AppColors.onBackground,
 
@@ -146,27 +191,33 @@ class _CadastroPageState
 
                       buildField(
 
-                        "Nome",
+                        "register_name".tr(),
 
                         nomeController,
 
                         error:
                         nomeInvalido,
+
+                        errorMessage:
+                        "register_name_required".tr(),
                       ),
 
                       buildField(
 
-                        "Email",
+                        "email".tr(),
 
                         emailController,
 
                         error:
                         emailInvalido,
+
+                        errorMessage:
+                        "register_email_invalid".tr(),
                       ),
 
                       buildField(
 
-                        "Senha",
+                        "password".tr(),
 
                         senhaController,
 
@@ -177,6 +228,9 @@ class _CadastroPageState
 
                         error:
                         senhaInvalida,
+
+                        errorMessage:
+                        "register_password_invalid".tr(),
 
                         onTogglePassword: () {
 
@@ -196,7 +250,7 @@ class _CadastroPageState
 
                       buildField(
 
-                        "Confirmar senha",
+                        "register_confirm_password".tr(),
 
                         confirmaSenhaController,
 
@@ -207,6 +261,9 @@ class _CadastroPageState
 
                         error:
                         confirmaSenhaInvalida,
+
+                        errorMessage:
+                        "register_password_mismatch".tr(),
 
                         onTogglePassword: () {
 
@@ -235,12 +292,12 @@ class _CadastroPageState
                           InputDecoration(
 
                             labelText:
-                            'Estado',
+                            "register_state".tr(),
 
                             errorText:
                             estadoInvalido
 
-                                ? 'Selecione um estado'
+                                ? "register_state_required".tr()
                                 : null,
 
                             enabledBorder:
@@ -312,22 +369,7 @@ class _CadastroPageState
                             });
 
                             if (value != null) {
-
-                              final ibgeService =
-                              IbgeService();
-
-                              final cidadesIBGE =
-
-                              await ibgeService
-                                  .buscarCidades(
-                                value,
-                              );
-
-                              setState(() {
-
-                                cidades =
-                                    cidadesIBGE;
-                              });
+                              await carregarCidades(value);
                             }
                           },
                         ),
@@ -409,14 +451,16 @@ class _CadastroPageState
 
                               decoration: InputDecoration(
 
-                                labelText: cidades.isEmpty
-                                    ? 'Selecione um estado primeiro'
-                                    : 'Cidade',
+                                labelText: carregandoCidades
+                                    ? "register_loading_cities".tr()
+                                    : cidades.isEmpty
+                                    ? "register_select_state_first".tr()
+                                    : "register_city".tr(),
 
                                 errorText:
                                 cidadeInvalida
 
-                                    ? 'Selecione uma cidade'
+                                    ? "register_city_required".tr()
                                     : null,
 
                                 enabledBorder:
@@ -550,6 +594,10 @@ class _CadastroPageState
                               cidadeSelecionada ?? '',
                             );
 
+                            if (erro == null) {
+                              await GuestMode.exit();
+                            }
+
                             if (!mounted) return;
 
                             setState(() {
@@ -580,10 +628,10 @@ class _CadastroPageState
                                 context,
                               ).showSnackBar(
 
-                                const SnackBar(
+                                SnackBar(
 
                                   content: Text(
-                                    'Cadastro criado com sucesso',
+                                    "register_success".tr(),
                                   ),
                                 ),
                               );
@@ -615,8 +663,8 @@ class _CadastroPageState
                             ),
                           )
 
-                              : const Text(
-                            "Realizar Cadastro",
+                              : Text(
+                            "register_submit".tr(),
                           ),
                         ),
                       ),
@@ -637,11 +685,11 @@ class _CadastroPageState
                           color: AppColors.background,
                         ),
 
-                        label: const Text(
+                        label: Text(
 
-                          'Voltar para login',
+                          "register_back_to_login".tr(),
 
-                          style: TextStyle(
+                          style: const TextStyle(
 
                             color: AppColors.background,
 
@@ -675,6 +723,8 @@ class _CadastroPageState
 
         bool error = false,
 
+        String? errorMessage,
+
         VoidCallback? onTogglePassword,
       }) {
 
@@ -705,7 +755,7 @@ class _CadastroPageState
           labelText: label,
 
           errorText: error
-              ? 'Campo inválido'
+              ? errorMessage ?? "register_invalid_field".tr()
               : null,
 
           enabledBorder: OutlineInputBorder(
@@ -745,6 +795,10 @@ class _CadastroPageState
                   ? Icons.visibility
                   : Icons.visibility_off,
             ),
+
+            tooltip: mostrarSenha
+                ? "register_hide_password".tr()
+                : "register_show_password".tr(),
 
             onPressed: onTogglePassword,
           )

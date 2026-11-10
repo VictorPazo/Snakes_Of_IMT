@@ -5,8 +5,11 @@ import 'package:geolocator/geolocator.dart';
 import 'package:snakes_of_imt/screens/snake_information.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/snake_model.dart';
+import '../services/guest_mode.dart';
+import '../services/nearby_alert_service.dart';
 import '../theme/app_page_route.dart';
 import '../theme/app_theme.dart';
+import '../theme/guest_account_prompt.dart';
 import '../theme/map_overlays.dart';
 import '../theme/skeleton.dart';
 import '../utils/sighting_marker.dart';
@@ -16,11 +19,17 @@ import '../utils/sighting_time.dart';
 import 'camera.dart';
 import 'configuration.dart';
 import 'history.dart';
+import 'login.dart';
 import 'map_fullscreen.dart';
 import 'species_catalog.dart';
 
 class HomePage extends StatefulWidget {
-  const HomePage({super.key});
+
+  /// Abre a câmera logo depois da Home, que fica por baixo: o voltar da
+  /// câmera cai aqui. Usado no modo visitante.
+  final bool openCameraOnStart;
+
+  const HomePage({super.key, this.openCameraOnStart = false});
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -34,6 +43,11 @@ class _HomePageState extends State<HomePage> {
 
   LatLng currentPosition =
   const LatLng(-23.55052, -46.633308);
+
+  /// Só existe quando a localização foi obtida de verdade. `currentPosition`
+  /// cai no centro de São Paulo sem ela, e esse ponto não pode ir para os
+  /// alertas de proximidade como se fosse a posição da pessoa.
+  Position? userPosition;
 
   /// Avistamentos com o risco preservado ao lado do pino, para a legenda
   /// poder filtrar sem remontar os ícones.
@@ -79,9 +93,20 @@ class _HomePageState extends State<HomePage> {
     super.initState();
 
     loadMap();
+
+    // Se o app foi aberto pelo toque num alerta, a ficha abre por cima da Home.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      NearbyAlertService.instance.handleInitialMessage();
+
+      if (widget.openCameraOnStart && mounted) onItemTapped(3);
+    });
   }
 
   Future<void> loadMap() async {
+
+    // 🚨 VISITANTE: sem mapa comunitário (exige conta), então nada de GPS,
+    // avistamentos ou alertas. A localização dele não é lida nem enviada.
+    if (GuestMode.isActive) return;
 
     await getUserLocation();
 
@@ -103,6 +128,14 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       loadingMap = false;
     });
+
+    // Depois do mapa, para a explicação do alerta não disputar a tela com o
+    // pedido de localização.
+    await NearbyAlertService.instance.syncOnHome(
+      context,
+      latitude: userPosition?.latitude,
+      longitude: userPosition?.longitude,
+    );
   }
 
   Future<void> getUserLocation() async {
@@ -153,6 +186,8 @@ class _HomePageState extends State<HomePage> {
       Position position =
       await Geolocator
           .getCurrentPosition();
+
+      userPosition = position;
 
       currentPosition = LatLng(
         position.latitude,
@@ -499,6 +534,23 @@ class _HomePageState extends State<HomePage> {
     }
   }
 
+  // 🚨 NO LUGAR DO MAPA, PARA O VISITANTE
+  // O mapa lê `snake_historic`, que só libera quem tem conta. Abrir essa
+  // tabela para o papel anônimo exporia os avistamentos de todo mundo a
+  // qualquer um com a chave pública do app.
+  Widget buildGuestMapNotice() {
+    return Center(
+      child: SingleChildScrollView(
+        child: GuestAccountPrompt(
+          icon: Icons.map_outlined,
+          title: "guest_map_title".tr(),
+          body: "guest_map_body".tr(),
+          onCreateAccount: () => leaveGuestModeToLogin(context),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
 
@@ -553,7 +605,11 @@ class _HomePageState extends State<HomePage> {
                 horizontal: AppSpacing.lg,
               ),
 
-              child: loadingMap
+              child: GuestMode.isActive
+
+                  ? buildGuestMapNotice()
+
+                  : loadingMap
 
                   ? const MapSkeleton()
 

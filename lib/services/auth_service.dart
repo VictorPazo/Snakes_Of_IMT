@@ -1,3 +1,8 @@
+import 'dart:io';
+
+import 'package:easy_localization/easy_localization.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../utils/password_rules.dart';
@@ -11,6 +16,8 @@ class AuthService {
   // diferentes, e a tela aceitava senha que o serviço recusava.
   bool senhaForte(String senha) => PasswordRules.isStrong(senha);
 
+  /// Devolve null quando deu certo, ou a mensagem de erro já traduzida para
+  /// o idioma do app, pronta para o SnackBar.
   Future<String?> cadastrarUsuario({
     required String nome,
     required String email,
@@ -21,13 +28,9 @@ class AuthService {
 
     try {
       if (!senhaForte(senha)) {
-        return
-          'A senha deve conter:\n'
-              '- mínimo 8 caracteres\n'
-              '- letra maiúscula\n'
-              '- letra minúscula\n'
-              '- número\n'
-              '- caractere especial';
+        // O formulário já mostra os requisitos ao vivo e bloqueia o envio;
+        // isto só protege quem chamar o serviço por outro caminho.
+        return 'register_error_weak_password'.tr();
       }
 
       final existente = await supabase
@@ -37,15 +40,15 @@ class AuthService {
           .maybeSingle();
 
       if (existente != null) {
-        return 'Email já está cadastrado. Faça login!';
+        return 'register_error_email_taken'.tr();
       }
 
       final AuthResponse response =
       await supabase.auth.signUp(
-        email: email,
+        email: email.trim(),
         password: senha,
         data: {
-          'nome': nome,
+          'nome': nome.trim(),
           'estado': estado,
           'cidade': cidade,
         },
@@ -54,28 +57,52 @@ class AuthService {
       final user = response.user;
 
       if (user == null) {
-        return 'Erro ao criar usuário';
+        return 'register_error_generic'.tr();
       }
 
       return null;
 
+    } on AuthRetryableFetchException {
+      return 'register_error_network'.tr();
+    } on AuthException catch (e) {
+      debugPrint('cadastrarUsuario: ${e.code} ${e.message}');
+      return _mensagemDoErroDeCadastro(e).tr();
+    } on SocketException {
+      return 'register_error_network'.tr();
+    } on http.ClientException {
+      return 'register_error_network'.tr();
     } catch (e) {
-
-      if (e is AuthException) {
-
-        switch (e.message) {
-
-          case 'User already registered':
-            return 'Este email já está cadastrado. Faça login.';
-
-          default:
-            return 'Erro ao cadastrar usuário';
-        }
-      }
-
-      return 'Erro inesperado! Será implementado em atualizações futuras';
+      debugPrint('cadastrarUsuario: $e');
+      return 'register_error_unexpected'.tr();
     }
 
+  }
+
+  // O Supabase manda um `code` estável na maioria dos erros. A mensagem em
+  // inglês fica de reserva para versões que ainda não mandam o código.
+  String _mensagemDoErroDeCadastro(AuthException e) {
+
+    switch (e.code) {
+      case 'user_already_exists':
+      case 'email_exists':
+        return 'register_error_email_taken';
+      case 'email_address_invalid':
+        return 'register_error_invalid_email';
+      case 'weak_password':
+        return 'register_error_weak_password';
+      case 'over_email_send_rate_limit':
+      case 'over_request_rate_limit':
+        return 'register_error_rate_limit';
+      case 'signup_disabled':
+        return 'register_error_signup_disabled';
+    }
+
+    switch (e.message) {
+      case 'User already registered':
+        return 'register_error_email_taken';
+    }
+
+    return 'register_error_generic';
   }
 
   Future<String?> login({

@@ -20,6 +20,11 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
 
+    <!-- 🔔 ALERTAS DE SERPENTES PRÓXIMAS: o Android 13+ pede esta permissão
+         para mostrar notificações. O firebase_messaging já a declara; fica
+         aqui para estar à vista junto das outras. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+
     <!-- requestLegacyExternalStorage: o Android 10 precisa dele para o `gal`
          salvar na galeria; nas versões seguintes é ignorado. -->
     <application
@@ -58,6 +63,13 @@
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />
+        </intent>
+        <!-- Links externos (SoroJá) no navegador. O launchUrl abre sem isto;
+             fica declarado para um canLaunchUrl futuro não falhar calado no
+             Android 11+. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
         </intent>
     </queries>
 

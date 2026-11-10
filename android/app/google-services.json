@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "113019888815",
+    "project_id": "snakes-of-imt",
+    "storage_bucket": "snakes-of-imt.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:113019888815:android:5546c50989b9c0963ce05a",
+        "android_client_info": {
+          "package_name": "com.example.snakes_of_imt"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyA4PGJ9ndqtBhBho2P9e6lICleg0P74ZDg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

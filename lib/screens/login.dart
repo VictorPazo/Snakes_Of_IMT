@@ -3,9 +3,26 @@ import 'package:flutter/material.dart';
 import 'package:snakes_of_imt/screens/register.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../services/auth_service.dart';
+import '../services/guest_mode.dart';
 import '../theme/app_page_route.dart';
 import '../theme/app_theme.dart';
 import 'home.dart';
+
+/// Sai do modo visitante e abre o login, sem volta para trás. Usado pelo
+/// "Criar conta / Entrar" da Home, do histórico e das Configurações.
+Future<void> leaveGuestModeToLogin(BuildContext context) async {
+  await GuestMode.exit();
+
+  if (!context.mounted) return;
+
+  Navigator.of(context).pushAndRemoveUntil(
+    AppPageRoute(
+      builder: (_) => const LoginPage(),
+      transition: AppTransition.fade,
+    ),
+    (route) => false,
+  );
+}
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -22,6 +39,24 @@ class _LoginPageState extends State<LoginPage> {
   bool visualizarSenha = false;
 
   bool isLoggingIn = false;
+
+  // 🚨 MODO VISITANTE
+  // Vai direto para a câmera: quem entra assim quer identificar a serpente
+  // agora, não navegar pelo app.
+  Future<void> enterAsGuest() async {
+    await GuestMode.enter();
+
+    if (!mounted) return;
+
+    Navigator.pushAndRemoveUntil(
+      context,
+      AppPageRoute(
+        builder: (_) => const HomePage(openCameraOnStart: true),
+        transition: AppTransition.fade,
+      ),
+      (route) => false,
+    );
+  }
 
   // 🔥 RESETAR SENHA
   Future<void> showResetPasswordDialog() async {
@@ -268,6 +303,10 @@ class _LoginPageState extends State<LoginPage> {
                                           senha: senhaController.text,
                                         );
 
+                                        if (erro == null) {
+                                          await GuestMode.exit();
+                                        }
+
                                         if (!mounted) return;
 
                                         setState(() {
@@ -335,6 +374,46 @@ class _LoginPageState extends State<LoginPage> {
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w500,
                                 ),
+                              ),
+                            ),
+
+                            // 🚨 VISITANTE: secundário de propósito. O login
+                            // continua sendo o caminho principal; este é o
+                            // atalho de emergência.
+                            const Divider(height: AppSpacing.lg),
+
+                            SizedBox(
+                              width: double.infinity,
+                              child: Semantics(
+                                button: true,
+                                label: "guest_enter_semantics".tr(),
+                                onTap: enterAsGuest,
+                                excludeSemantics: true,
+                                child: OutlinedButton.icon(
+                                  style: OutlinedButton.styleFrom(
+                                    foregroundColor: AppColors.background,
+                                    side: const BorderSide(
+                                      color: Colors.black26,
+                                    ),
+                                  ),
+                                  onPressed: enterAsGuest,
+                                  icon: const Icon(
+                                    Icons.flash_on_outlined,
+                                    size: 20,
+                                  ),
+                                  label: Text("guest_enter".tr()),
+                                ),
+                              ),
+                            ),
+
+                            const SizedBox(height: AppSpacing.xs),
+
+                            Text(
+                              "guest_enter_hint".tr(),
+                              textAlign: TextAlign.center,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: Colors.black54,
                               ),
                             ),
                           ],
